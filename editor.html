@@ -7020,6 +7020,13 @@ window.addEventListener('message', (e) => {
         view.dispatch({ changes: { from: 0, to: 0, insert: msg.markdown + '\n\n' } });
         say('photo added.');
       }
+    } else if (hasExistingImage && typeof msg.at === 'number') {
+      // Alt-dropped in write mode: on its own line, after the line it was
+      // dropped on (never splitting a sentence), cursor just below it.
+      const line = view.state.doc.lineAt(Math.min(Math.max(msg.at, 0), view.state.doc.length));
+      const insert = (line.text.trim() ? '\n\n' : '') + msg.markdown + '\n';
+      view.dispatch({ changes: { from: line.to, to: line.to, insert }, selection: { anchor: line.to + insert.length } });
+      say('photo added.');
     } else if (!hasExistingImage) {
       view.dispatch({ changes: { from: 0, to: 0, insert: msg.markdown + '\n\n' } });
     } else {
@@ -7123,7 +7130,8 @@ document.body.addEventListener('click', () => {
 
 // Drag-and-drop photos: an image file, or an image dragged from a web page,
 // dropped anywhere in here is handed to Ginkgo (DROP_PHOTO), which resizes
-// it and sends it back as INSERT_PHOTO with asHero. Capture phase, so it
+// it and sends it back as INSERT_PHOTO with asHero (or, for an Alt-drop,
+// inline at the drop position). Capture phase, so it
 // runs before CodeMirror's own drop handling; plain text drags (moving a
 // selection, say) don't match and behave as before.
 function isPhotoDrag(dt) {
@@ -7152,7 +7160,7 @@ if (EMBED_MODE && window.parent && window.parent !== window) {
     const now = Date.now();
     if (now - lastPhotoDragPing > 100) {
       lastPhotoDragPing = now;
-      window.parent.postMessage({ type: 'PHOTO_DRAG' }, location.origin);
+      window.parent.postMessage({ type: 'PHOTO_DRAG', inline: e.altKey }, location.origin);
     }
   }, true);
   window.addEventListener('drop', (e) => {
@@ -7161,7 +7169,14 @@ if (EMBED_MODE && window.parent && window.parent !== window) {
     if (!photo) return; // not an image: CodeMirror handles it as before
     e.preventDefault();
     e.stopPropagation();
-    window.parent.postMessage({ type: 'DROP_PHOTO', file: photo.file || null, url: photo.url || '' }, location.origin);
+    // Alt-drop adds the photo inline. In write mode it goes where it was
+    // dropped; in the formatted view there's no text position under the
+    // pointer, so it goes at the cursor.
+    let at = null;
+    if (e.altKey && view && !document.getElementById('preview').classList.contains('visible')) {
+      at = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    }
+    window.parent.postMessage({ type: 'DROP_PHOTO', file: photo.file || null, url: photo.url || '', inline: e.altKey, at }, location.origin);
   }, true);
 }
 
