@@ -188,6 +188,15 @@
   #content-row { display: flex; flex-direction: row; flex: 1; min-height: 0; }
   #editor-frame-wrap { flex: 1; min-height: 0; min-width: 0; position: relative; }
   #editor-frame { width: 100%; height: 100%; border: none; display: block; background: var(--bg); }
+  /* Shown while a photo is dragged over the window — see "Drag-and-drop photos". */
+  #photo-drop-hint {
+    position: absolute; inset: 12px; z-index: 5; pointer-events: none;
+    display: none; align-items: center; justify-content: center;
+    border: 2px dashed var(--accent); border-radius: 8px;
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
+    color: var(--accent); font-size: 13px; letter-spacing: 0.02em;
+  }
+  #photo-drop-hint.visible { display: flex; }
 
   /* Edge handle — mirrors Tree's own #sidebar-toggle strip: a slim,
      low-opacity vertical strip that always sits exactly at the boundary
@@ -611,6 +620,7 @@
     <button id="tags-drawer-handle" title="Tags"><span id="tags-drawer-handle-chevron">›</span></button>
     <div id="editor-frame-wrap">
       <iframe id="editor-frame" src="editor.html" allow="fullscreen"></iframe>
+      <div id="photo-drop-hint">drop to make this the entry's photo</div>
     </div>
     <div id="drawer-backdrop"></div>
     <button id="drawer-handle" title="Journal"><span id="drawer-handle-chevron">›</span></button>
@@ -1057,6 +1067,11 @@ window.addEventListener('message', (e) => {
     currentEditorMode = msg.mode;
   } else if (msg.type === 'SET_HERO_POSITION') {
     setHeroImagePosition(msg.position);
+  } else if (msg.type === 'PHOTO_DRAG') {
+    showPhotoDropHint();
+  } else if (msg.type === 'DROP_PHOTO') {
+    hidePhotoDropHint();
+    setPhotoFromDrop(msg.file || null, msg.url || '');
   } else if (msg.type === 'EDITOR_CLICKED') {
     document.getElementById('mood-popover').style.display = 'none';
     document.getElementById('tag-popover').style.display = 'none';
@@ -1372,6 +1387,109 @@ document.getElementById('photo-input').addEventListener('change', async (e) => {
   } catch (err) {
     alert('Could not process that image.');
   }
+});
+
+/* ════════════════════════════════════════════════════════════════════
+   Drag-and-drop photos
+   Drag an image file (or an image from a web page) anywhere onto Ginkgo
+   and it becomes the open entry's photo, replacing the one that's there.
+   Drops over the editor land in its iframe, which forwards them here as
+   DROP_PHOTO (and PHOTO_DRAG while hovering), so both paths meet in
+   setPhotoFromDrop.
+   ════════════════════════════════════════════════════════════════════ */
+function isPhotoDrag(dt) {
+  if (!dt) return false;
+  const types = Array.from(dt.types || []);
+  return types.includes('Files') || types.includes('text/uri-list');
+}
+
+// The image a drop carries: an image file if there is one, otherwise the
+// address of an image dragged from a web page. Null for anything else
+// (plain text, a link to a page), which is left alone.
+function photoFromDrop(dt) {
+  const file = Array.from(dt.files || []).find(f => /^image\//.test(f.type));
+  if (file) return { file };
+  const uri = (dt.getData('text/uri-list') || '').split(/\r?\n/).map(l => l.trim()).find(l => l && !l.startsWith('#')) || '';
+  const html = dt.getData('text/html') || '';
+  const m = html.match(/<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/i);
+  let url = m ? m[1].replace(/&amp;/g, '&') : '';
+  if (!url && (/^data:image\//i.test(uri) || /\.(jpe?g|png|gif|webp|avif|bmp)([?#]|$)/i.test(uri))) url = uri;
+  if (!url) return null;
+  try { url = new URL(url, uri || location.href).href; } catch (e) { return null; }
+  return { url };
+}
+
+let photoDropHintTimer = null;
+function showPhotoDropHint() {
+  if (!currentEntryId) return;
+  document.getElementById('photo-drop-hint').classList.add('visible');
+  // Drag events keep firing while the pointer is over a target; once they
+  // stop (dragged out of the window, or cancelled) the hint goes away.
+  clearTimeout(photoDropHintTimer);
+  photoDropHintTimer = setTimeout(hidePhotoDropHint, 300);
+}
+function hidePhotoDropHint() {
+  clearTimeout(photoDropHintTimer);
+  document.getElementById('photo-drop-hint').classList.remove('visible');
+}
+
+// Reads a web image into a Blob. A direct fetch works when the site allows
+// it; failing that, loading it as a cross-origin <img> sometimes does.
+async function fetchImageBlob(url) {
+  try {
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    if (res.ok) return await res.blob();
+  } catch (e) { /* fall through */ }
+  const img = await new Promise((resolve, reject) => {
+    const i = new Image();
+    i.crossOrigin = 'anonymous';
+    i.onload = () => resolve(i);
+    i.onerror = () => reject(new Error('image load failed'));
+    i.src = url;
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+  canvas.getContext('2d').drawImage(img, 0, 0);
+  return await new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('blocked')), 'image/png'));
+}
+
+let settingDroppedPhoto = false;
+async function setPhotoFromDrop(file, url) {
+  if (!currentEntryId) { alert('Open or create an entry first.'); return; }
+  if (settingDroppedPhoto) return;
+  settingDroppedPhoto = true;
+  try {
+    const blob = file || await fetchImageBlob(url);
+    const dataUri = await resizeFileToDataUri(blob, 1600, 0.8);
+    if (editorFrame.contentWindow) {
+      editorFrame.contentWindow.postMessage({ type: 'INSERT_PHOTO', markdown: `![](${dataUri})`, asHero: true }, location.origin);
+    }
+    // A new photo starts centred — the old one's framing may not suit it.
+    setHeroImagePosition('center');
+  } catch (err) {
+    alert(file
+      ? 'Could not use that image.'
+      : 'That website won\'t let Ginkgo copy its image. Save the image to your computer first, then drag the file in.');
+  } finally {
+    settingDroppedPhoto = false;
+  }
+}
+
+// Drops outside the editor (sidebar, calendar, topbar). Without the
+// preventDefaults, dropping a file here would make the browser open it in
+// place of Ginkgo.
+window.addEventListener('dragover', (e) => {
+  if (!isPhotoDrag(e.dataTransfer)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = currentEntryId ? 'copy' : 'none';
+  showPhotoDropHint();
+});
+window.addEventListener('drop', (e) => {
+  if (!isPhotoDrag(e.dataTransfer)) return;
+  e.preventDefault();
+  hidePhotoDropHint();
+  const photo = photoFromDrop(e.dataTransfer);
+  if (photo) setPhotoFromDrop(photo.file || null, photo.url || '');
 });
 
 /* ════════════════════════════════════════════════════════════════════

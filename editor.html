@@ -7005,8 +7005,22 @@ window.addEventListener('message', (e) => {
     // photos just land wherever the cursor currently is, like any other
     // insertion.
     const doc = view.state.doc.toString();
-    const hasExistingImage = /!\[([^\]]*)\]\(([^)]+)\)/.test(doc);
-    if (!hasExistingImage) {
+    const existing = doc.match(/!\[([^\]]*)\]\(([^)]+)\)/);
+    const hasExistingImage = !!existing;
+    const say = (t) => { if (document.getElementById('chk-welcome').checked) typeStatusMessage(t); };
+    if (msg.asHero) {
+      // A dragged-in photo becomes the entry's photo: it replaces the
+      // current one in place (undo brings that back), or goes above the
+      // dateline if there isn't one yet.
+      heroPositionPref = 'center';
+      if (existing) {
+        view.dispatch({ changes: { from: existing.index, to: existing.index + existing[0].length, insert: msg.markdown } });
+        say('photo replaced. undo brings the old one back.');
+      } else {
+        view.dispatch({ changes: { from: 0, to: 0, insert: msg.markdown + '\n\n' } });
+        say('photo added.');
+      }
+    } else if (!hasExistingImage) {
       view.dispatch({ changes: { from: 0, to: 0, insert: msg.markdown + '\n\n' } });
     } else {
       view.dispatch(view.state.replaceSelection(`\n${msg.markdown}\n`));
@@ -7106,6 +7120,50 @@ document.body.addEventListener('click', () => {
     window.parent.postMessage({ type: 'EDITOR_CLICKED' }, location.origin);
   }
 });
+
+// Drag-and-drop photos: an image file, or an image dragged from a web page,
+// dropped anywhere in here is handed to Ginkgo (DROP_PHOTO), which resizes
+// it and sends it back as INSERT_PHOTO with asHero. Capture phase, so it
+// runs before CodeMirror's own drop handling; plain text drags (moving a
+// selection, say) don't match and behave as before.
+function isPhotoDrag(dt) {
+  if (!dt) return false;
+  const types = Array.from(dt.types || []);
+  return types.includes('Files') || types.includes('text/uri-list');
+}
+function photoFromDrop(dt) {
+  const file = Array.from(dt.files || []).find(f => /^image\//.test(f.type));
+  if (file) return { file };
+  const uri = (dt.getData('text/uri-list') || '').split(/\r?\n/).map(l => l.trim()).find(l => l && !l.startsWith('#')) || '';
+  const html = dt.getData('text/html') || '';
+  const m = html.match(/<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/i);
+  let url = m ? m[1].replace(/&amp;/g, '&') : '';
+  if (!url && (/^data:image\//i.test(uri) || /\.(jpe?g|png|gif|webp|avif|bmp)([?#]|$)/i.test(uri))) url = uri;
+  if (!url) return null;
+  try { url = new URL(url, uri || location.href).href; } catch (e) { return null; }
+  return { url };
+}
+if (EMBED_MODE && window.parent && window.parent !== window) {
+  let lastPhotoDragPing = 0;
+  window.addEventListener('dragover', (e) => {
+    if (!isPhotoDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const now = Date.now();
+    if (now - lastPhotoDragPing > 100) {
+      lastPhotoDragPing = now;
+      window.parent.postMessage({ type: 'PHOTO_DRAG' }, location.origin);
+    }
+  }, true);
+  window.addEventListener('drop', (e) => {
+    if (!isPhotoDrag(e.dataTransfer)) return;
+    const photo = photoFromDrop(e.dataTransfer);
+    if (!photo) return; // not an image: CodeMirror handles it as before
+    e.preventDefault();
+    e.stopPropagation();
+    window.parent.postMessage({ type: 'DROP_PHOTO', file: photo.file || null, url: photo.url || '' }, location.origin);
+  }, true);
+}
 
 init();
 </script>
