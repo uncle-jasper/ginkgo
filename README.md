@@ -45,6 +45,14 @@ Placeholders use the entry's own date, so inserting a template into an older ent
 - Templates are included in **export all (.zip)**, the daily Dropbox backups and the decrypted export, as `ginkgo-templates.json`. Restoring a backup brings them back, unless the templates on your device are newer.
 - Templates sync as one file (`.ginkgo-templates.json`) in your Ginkgo Dropbox folder, encrypted if sync encryption is on. If two devices edit templates before syncing, the most recent edit wins.
 
+## Photos
+
+- **📷** attaches a photo from your device. The first one becomes the entry's photo, shown above the title. After that, each one goes in at your cursor.
+- **Drag a photo in** to make it the entry's photo. Drop an image file from your file manager, or an image straight from a web page, anywhere on Ginkgo. If the entry already has a photo, the new one replaces it (undo brings the old one back).
+- **Hold Alt (Option on Mac) while you drop** to add the photo inside the entry instead. In write mode it goes on its own line, below the line you drop it on. In the formatted view it goes at your cursor. (If the entry has no photo yet, the first one still becomes the entry's photo.)
+- Some websites won't let their images be copied this way. Ginkgo tells you when that happens: save the image first, then drag the file in.
+- Photos are resized to 1600 px and stored inside the entry, so they sync and export with it.
+
 ## Spellcheck and the word menu
 
 One menu covers spelling, definitions and synonyms.
