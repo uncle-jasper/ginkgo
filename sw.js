@@ -1,4 +1,4 @@
-const CACHE = 'ginkgo-v17';
+const CACHE = 'ginkgo-v18';
 const ASSETS = [
   '/ginkgo/',
   '/ginkgo/index.html',
