@@ -41,8 +41,23 @@
   }
   function sw(e, out) {
     const label = text(e.switch, 24);
-    if (label) { out.switch = label; out.on = e.on === true; }
+    if (label) {
+      out.switch = label; out.on = e.on === true;
+      // A choice switch: effects sharing the label, each one option of it.
+      const choice = text(e.choice, 24);
+      if (choice && choice.toLowerCase() !== 'off') out.choice = choice;
+    }
     return out;
+  }
+  // The effect types, and the styles within them, that this engine draws.
+  // Anything else in a pack is from a newer version of the format.
+  const KNOWN = { particles: ['rain', 'snow'], light: null, overlay: null, glow: null, sheen: null,
+    bevel: null, scrollbars: null, titlebar: ['windows', 'mac'], screensaver: ['stars'] };
+  function fromNewer(e) {
+    if (!isObj(e) || typeof e.type !== 'string') return false;
+    if (!Object.prototype.hasOwnProperty.call(KNOWN, e.type)) return true;
+    const styles = KNOWN[e.type];
+    return !!styles && e.style !== undefined && !styles.includes(e.style);
   }
 
   // One effect, made safe. Returns null for a type this engine doesn't know,
@@ -83,6 +98,23 @@
       if (colors.length < 2) return null;
       return sw(e, { type: 'sheen', colors, seconds: num(e.seconds, 3, 20, 7) });
     }
+    if (e.type === 'bevel')         // Windows 95 edges on the app's frame, never the writing
+      return sw(e, { type: 'bevel', light: hex(e.light) || '#ffffff', shadow: hex(e.shadow) || '#808080', dark: hex(e.dark) || '#000000' });
+    if (e.type === 'scrollbars')    // colors for the bevel's chunky scrollbars; null: from the bevel and theme
+      return sw(e, { type: 'scrollbars', face: hex(e.face), light: hex(e.light), shadow: hex(e.shadow), dark: hex(e.dark), arrows: hex(e.arrows) });
+    if (e.type === 'titlebar') {
+      if (e.style === 'windows')
+        return sw(e, { type: 'titlebar', style: 'windows', color: hex(e.color) || '#000080', fade: hex(e.fade), text: hex(e.text) || '#ffffff' });
+      if (e.style === 'mac') return sw(e, { type: 'titlebar', style: 'mac', stripes: hex(e.stripes) });
+      return null;
+    }
+    if (e.type === 'screensaver') {
+      if (e.style !== 'stars') return null;
+      const fps = num(e.fps, 0, 30, 0);
+      return sw(e, { type: 'screensaver', style: 'stars', color: hex(e.color) || '#ffffff',
+        density: num(e.density, 0.2, 3, 1), speed: num(e.speed, 0.2, 3, 1), size: num(e.size, 0.2, 3, 1),
+        fps: fps === 0 ? 0 : Math.round(Math.max(6, fps)) });
+    }
     return null;
   }
 
@@ -105,6 +137,8 @@
     if (!Array.isArray(p.themes) || !p.themes.length) return fail('The pack has no themes.');
     if (p.themes.length > 8) return fail('A pack can hold at most 8 themes.');
     const themes = [], seen = new Set();
+    // Kept once known, so a pack read again from storage still says so.
+    let newerEffects = p.newerEffects === true;
     for (const t of p.themes) {
       if (!isObj(t) || typeof t.id !== 'string' || !ID.test(t.id)) return fail('A theme has a missing or malformed ID.');
       if (seen.has(t.id)) return fail(`Two themes share the ID "${t.id}".`);
@@ -118,12 +152,15 @@
         if (!colors[k]) return fail(`Theme "${tname}": ${k} should be a color like #1a2b3c.`);
       }
       if (hex(t.colors.selection)) colors.selection = hex(t.colors.selection);
-      const effects = (Array.isArray(t.effects) ? t.effects : []).slice(0, 6).map(cleanEffect).filter(Boolean);
+      const given = (Array.isArray(t.effects) ? t.effects : []).slice(0, 6);
+      if (given.some(fromNewer)) newerEffects = true;
+      const effects = given.map(cleanEffect).filter(Boolean);
       themes.push({ id: t.id, name: tname, light: t.light === true, colors, effects });
     }
     if (!seen.has(p.everyday)) return fail("The pack's everyday theme isn't one of its themes.");
-    return { ok: true, pack: { treePack: 1, id: p.id, name, version: p.version,
-      description, everyday: p.everyday, themes } };
+    const pack = { treePack: 1, id: p.id, name, version: p.version, description, everyday: p.everyday, themes };
+    if (newerEffects) pack.newerEffects = true;     // some effects need a newer app ("newer version" note)
+    return { ok: true, pack };
   }
   function fail(error) { return { ok: false, error }; }
 
@@ -211,18 +248,59 @@
     const n = pack.themes.length;
     return pack.themes[((i + (dir < 0 ? -1 : 1)) % n + n) % n];
   }
-  // The switches a theme shows, each once: [{ label, on }].
+  // The switches a theme shows, each once: [{ label, on }]. A choice switch
+  // also has `choices` (its options after "off") and `start` (the one it
+  // starts on, or null for off). A switch with `pack: true` is remembered
+  // for the whole pack, not per theme: the screensaver's.
   function switchesOf(theme) {
     const out = [];
     for (const e of (theme && theme.effects) || []) {
-      if (e.switch && !out.some(s => s.label === e.switch)) out.push({ label: e.switch, on: !!e.on });
+      if (!e.switch) continue;
+      let s = out.find(x => x.label === e.switch);
+      if (!s) { s = { label: e.switch, on: false }; out.push(s); }
+      if (e.choice) {
+        if (!s.choices) { s.choices = []; s.start = null; }
+        if (!s.choices.includes(e.choice)) s.choices.push(e.choice);
+        if (e.on && s.start === null) s.start = e.choice;
+      }
+      if (e.on) s.on = true;
+      if (e.type === 'screensaver') s.pack = true;
     }
     return out;
   }
-  // Effects that are on, given the person's switch choices ({ label: bool }).
+  // What a switch is set to: true or false, or for a choice switch the
+  // choice's name or 'off'. `choices` holds the person's settings ({ label: value }).
+  function switchValue(sw, choices) {
+    const v = choices ? choices[sw.label] : undefined;
+    if (!sw.choices) return typeof v === 'boolean' ? v : typeof v === 'string' ? v !== 'off' : sw.on;
+    if (typeof v === 'string' && (v === 'off' || sw.choices.includes(v))) return v;
+    if (v === false) return 'off';
+    if (v === true) return sw.start || sw.choices[0];
+    return sw.start || 'off';
+  }
+  // Effects that are on, given the person's switch settings.
   function activeEffects(theme, choices) {
-    return ((theme && theme.effects) || []).filter(e =>
-      !e.switch || (choices && typeof choices[e.switch] === 'boolean' ? choices[e.switch] : !!e.on));
+    const sws = switchesOf(theme);
+    return ((theme && theme.effects) || []).filter(e => {
+      if (!e.switch) return true;
+      const v = switchValue(sws.find(s => s.label === e.switch), choices);
+      return typeof v === 'boolean' ? v : (v !== 'off' && (!e.choice || e.choice === v));
+    });
+  }
+  // The person's settings for a theme, from a store of { 'pack/theme': { label: value } }.
+  // Whole-pack switches live under 'pack/*'.
+  function choicesFor(store, packId, theme) {
+    const own = Object.assign({}, store && store[packId + '/' + (theme && theme.id)]);
+    const wide = (store && store[packId + '/*']) || {};
+    for (const s of switchesOf(theme)) if (s.pack) { if (s.label in wide) own[s.label] = wide[s.label]; else delete own[s.label]; }
+    return own;
+  }
+  // Save one switch into such a store, under the theme or the whole pack.
+  function setChoice(store, packId, theme, label, value) {
+    const s = switchesOf(theme).find(x => x.label === label);
+    const key = packId + '/' + (s && s.pack ? '*' : theme.id);
+    store[key] = Object.assign({}, store[key], { [label]: value });
+    return store;
   }
 
   // ── Saved colors ──────────────────────────────────────────────────────
@@ -243,6 +321,7 @@
   // ── Colors ────────────────────────────────────────────────────────────
   const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
   const rgba = (h, a) => `rgba(${rgb(h).join(',')},${+a.toFixed(4)})`;
+  const shade = (h, f) => '#' + rgb(h).map(c => Math.round(c * f).toString(16).padStart(2, '0')).join('');
   function luminance(h) {
     const [r, g, b] = rgb(h).map(c => c / 255).map(c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -260,7 +339,8 @@
   //   root       element that gets the colors and theme marks (document.body)
   //   layers     element the effect layers go in (document.body)
   //   selectors  { text, links, cursor, headings }: what glow and sheen
-  //              style. Each app passes its own; these defaults are generic.
+  //              style; `scrollers`: what gets the bevel's chunky scrollbars.
+  //              Each app passes its own; these defaults are generic.
   //   themeAttr  the dataset key that names the theme (default 'theme')
   //   packTheme  that key's value for a theme from a pack file ('pack')
   //   backdropClass  class on root while something is drawn behind the
@@ -272,13 +352,32 @@
   //              each note.
   //   varPrefix  prefix of the color variables ('--': --bg, --text…)
   //   themeAttr  false to leave root's dataset alone
+  //              Two more parts, on unless `parts` is given: 'chrome' (bevels
+  //              and the title bar, as classes and variables on root for the
+  //              app's CSS; the scrollbars' CSS is drawn here) and
+  //              'screensaver' (always the whole window).
+  //   idleMinutes  minutes before the screensaver starts (1–15, default 5);
+  //              stage.setIdleMinutes() changes it
+  //   onScreensaver  called with true when the screensaver starts, false
+  //              when it ends. With stage.screensaver.poke() (someone did
+  //              something, elsewhere) and .wake() (end it now), an app
+  //              whose writing is in a frame drives one screensaver for both.
   //   contained  layers fill the `layers` element instead of the window:
   //              absolutely placed, sized to it. Layer elements carry the
   //              class tp-layer (tp-behind or tp-front), for the app's CSS.
   //
   // stage.apply(theme, choices) shows a theme with the person's switch
   // choices; stage.clear() removes everything; stage.destroy() too, for good.
-  const DEFAULT_SELECTORS = { text: 'body', links: 'a', cursor: '.cm-cursor', headings: 'h1, h2, h3, h4, h5, h6' };
+  //
+  // Chrome, for the app's CSS (prefix is varPrefix):
+  //   root.tp-bevel            --bevel-light, --bevel-shadow, --bevel-dark,
+  //                            and the scrollbars' --sb-face, --sb-light,
+  //                            --sb-shadow, --sb-dark, --sb-arrows
+  //   root.tp-titlebar         with .tp-titlebar-windows: --titlebar,
+  //                            --titlebar-fade (the same color when it
+  //                            doesn't fade), --titlebar-text; with
+  //                            .tp-titlebar-mac: --titlebar-stripes
+  const DEFAULT_SELECTORS = { text: 'body', links: 'a', cursor: '.cm-cursor', headings: 'h1, h2, h3, h4, h5, h6', scrollers: '*' };
   let stageCount = 0;
 
   function createStage(opts) {
@@ -289,13 +388,14 @@
     const layersIn = opts.layers || doc.body;
     const sel = Object.assign({}, DEFAULT_SELECTORS, opts.selectors || {});
     const attr = opts.themeAttr === false ? null : (opts.themeAttr || 'theme');
-    const parts = new Set(opts.parts || ['colors', 'css', 'layers']);
+    const parts = new Set(opts.parts || ['colors', 'css', 'layers', 'chrome', 'screensaver']);
     const prefix = opts.varPrefix || '--';
     const contained = !!opts.contained;
     const packTheme = opts.packTheme || 'pack';
     const backdropClass = opts.backdropClass || 'tp-backdrop';
     const uid = 'tp' + (++stageCount);
     let current = null, setVars = [], setClasses = [], layers = [], styleEl = null, rains = [];
+    const saver = makeSaver(opts.idleMinutes, opts.onScreensaver);
 
     function style(cssText) {
       if (!styleEl) { styleEl = doc.createElement('style'); styleEl.id = uid + '-style'; doc.head.appendChild(styleEl); }
@@ -345,6 +445,7 @@
         for (const e of on) if (e.type === 'native' && e.className) classes.push(e.className);
         for (const c of classes) { root.classList.add(c); setClasses.push(c); }
         stopRains(prevRains, true);
+        if (parts.has('screensaver')) saver.set(null);
         return;
       }
 
@@ -354,6 +455,7 @@
         for (const k in vars) { const name = prefix + k.slice(2); root.style.setProperty(name, vars[k]); setVars.push(name); }
         root.style.setProperty('color-scheme', theme.light ? 'light' : 'dark');
       }
+      const bevel = parts.has('chrome') && chrome(on, theme);
 
       // Selectors are lists ("a, b"): each part gets its own ::selection.
       const each = (list, suffix) => list.split(',').map(x => x.trim() + suffix).join(', ');
@@ -384,8 +486,165 @@
         else r.destroy();
       }
       rains = keep;
+      if (bevel) css.push(scrollbarCss(bevel));
       if (behind) root.classList.add(backdropClass);
       if (parts.has('css')) style(css.join('\n'));
+      if (parts.has('screensaver')) saver.set(on.find(e => e.type === 'screensaver') || null);
+    }
+
+    // bevel, scrollbars, titlebar ─ classes and variables on root. The app's
+    // CSS draws its own frame with them. Returns the scrollbar colors when
+    // bevels are on.
+    function chrome(on, theme) {
+      const set = (k, v) => { root.style.setProperty(prefix + k, v); setVars.push(prefix + k); };
+      const cls = c => { root.classList.add(c); setClasses.push(c); };
+      const c = theme.colors;
+      const b = on.find(e => e.type === 'bevel');
+      let bars = null;
+      if (b) {
+        cls('tp-bevel');
+        set('bevel-light', b.light); set('bevel-shadow', b.shadow); set('bevel-dark', b.dark);
+        const sb = on.find(e => e.type === 'scrollbars') || {};
+        bars = { face: sb.face || c.surface, light: sb.light || b.light, shadow: sb.shadow || b.shadow,
+          dark: sb.dark || b.dark, arrows: sb.arrows || c.text };
+        for (const k in bars) set('sb-' + k, bars[k]);
+      }
+      const t = on.find(e => e.type === 'titlebar');
+      if (t) {
+        cls('tp-titlebar'); cls('tp-titlebar-' + t.style);
+        if (t.style === 'windows') { set('titlebar', t.color); set('titlebar-fade', t.fade || t.color); set('titlebar-text', t.text); }
+        else set('titlebar-stripes', t.stripes || shade(c.surface, 0.78));
+      }
+      return bars;
+    }
+
+    // The chunky Windows 95 scrollbars: raised thumb and arrow buttons, a
+    // checkered track. Every scroller under root that the app hasn't hidden.
+    function scrollbarCss(b) {
+      const raised = `box-shadow: inset -1px -1px ${b.dark}, inset 1px 1px ${b.face}, inset -2px -2px ${b.shadow}, inset 2px 2px ${b.light}`;
+      const arrow = pts => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'><polygon points='${pts}' fill='${b.arrows}'/></svg>`)}")`;
+      const w = '::-webkit-scrollbar';
+      const r = `.tp-bevel :is(${sel.scrollers})`, all = `:where(.tp-bevel) :where(${sel.scrollers})`;
+      return `${all} { scrollbar-width: auto; scrollbar-color: auto; }
+@supports not selector(::-webkit-scrollbar) { ${all} { scrollbar-color: ${b.shadow} ${b.face}; } }
+${r}${w} { display: block; width: 16px; height: 16px; background: ${b.face}; }
+${r}${w}-track { background-color: ${b.face}; background-image: conic-gradient(${b.light} 25%, transparent 0 50%, ${b.light} 0 75%, transparent 0); background-size: 2px 2px; }
+${r}${w}-thumb { background: ${b.face}; ${raised}; min-height: 16px; min-width: 16px; border-radius: 0; border: 0; }
+${r}${w}-corner { background: ${b.face}; }
+${r}${w}-button:single-button { display: block; width: 16px; height: 16px; background-color: ${b.face}; background-repeat: no-repeat; ${raised}; }
+${r}${w}-button:single-button:active { box-shadow: inset 1px 1px ${b.shadow}, inset -1px -1px ${b.shadow}; background-position: 1px 1px; }
+${r}${w}-button:single-button:vertical:decrement { background-image: ${arrow('4,9 12,9 8,5')}; }
+${r}${w}-button:single-button:vertical:increment { background-image: ${arrow('4,6 12,6 8,10')}; }
+${r}${w}-button:single-button:horizontal:decrement { background-image: ${arrow('9,4 9,12 5,8')}; }
+${r}${w}-button:single-button:horizontal:increment { background-image: ${arrow('6,4 6,12 10,8')}; }`;
+    }
+
+    // screensaver ─ after a while with no typing, touching or mouse
+    // movement, the window fades to black and the stars fly. Any key, click
+    // or touch brings the writing back, and that first key isn't typed.
+    function makeSaver(minutes, onChange) {
+      const sv = { effect: null, on: false, last: Date.now(), delay: 0, canvas: null, raf: 0, timer: 0, stars: [] };
+      const reduce = () => win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const setDelay = m => { sv.delay = Math.round(num(m, 1, 15, 5)) * 60000; };
+      setDelay(minutes);
+      let shownAt = 0, from = null, acc = 0, t0 = 0;
+      const STOP = ['keydown', 'pointerdown', 'mousedown', 'touchstart'];
+      function input(ev) {
+        sv.last = Date.now();
+        if (!sv.on) return;
+        if (ev.type === 'pointermove' || ev.type === 'mousemove') {
+          // A real move, not the browser re-sending the pointer's place when the black screen appears.
+          if (Date.now() - shownAt < 500) return;
+          if (!from) { from = [ev.clientX, ev.clientY]; return; }
+          if (Math.abs(ev.clientX - from[0]) + Math.abs(ev.clientY - from[1]) < 4) return;
+        }
+        if (STOP.includes(ev.type)) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+        hide();
+      }
+      const EVENTS = STOP.concat(['pointermove', 'mousemove', 'wheel', 'keyup']);
+      function listen(yes) {
+        for (const t of EVENTS) (yes ? win.addEventListener : win.removeEventListener).call(win, t, input, { capture: true, passive: false });
+      }
+      function tick() {
+        if (sv.effect && !sv.on && !doc.hidden && Date.now() - sv.last >= sv.delay) show();
+      }
+      const star = () => ({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.random() * 0.95 + 0.05 });
+      function size() {
+        // CSS pixels, not device pixels: the stars stay chunky on a sharp screen.
+        sv.canvas.width = Math.max(1, Math.round(win.innerWidth));
+        sv.canvas.height = Math.max(1, Math.round(win.innerHeight));
+        const n = Math.round(420 * sv.effect.density * Math.min(3, Math.max(0.4, (sv.canvas.width * sv.canvas.height) / 630000)));
+        sv.stars = Array.from({ length: n }, star);
+      }
+      function frame(ts) {
+        const e = sv.effect, cv = sv.canvas;
+        if (!e || !cv) return;
+        let dt = Math.min(0.25, (ts - (t0 || ts)) / 1000); t0 = ts;
+        if (e.fps) { acc += dt; if (acc < 1 / e.fps && sv.drawn) { sv.raf = win.requestAnimationFrame(frame); return; } dt = acc; acc = 0; }
+        sv.drawn = true;
+        const cx = cv.getContext('2d'), w = cv.width, h = cv.height, k = Math.max(w, h) * 0.25, still = reduce();
+        const [cr, cg, cb] = rgb(e.color);
+        cx.fillStyle = '#000'; cx.fillRect(0, 0, w, h);
+        for (const s of sv.stars) {
+          if (!still) s.z -= dt * 0.38 * e.speed;
+          const px = w / 2 + s.x / s.z * k, py = h / 2 + s.y / s.z * k;
+          if (s.z <= 0.02 || px < 0 || px > w || py < 0 || py > h) { Object.assign(s, star(), { z: 1 }); continue; }
+          const near = 1 - s.z, f = (120 + 135 * near) / 255;
+          const sz = Math.max(1, Math.round((near < 0.5 ? 1 : near < 0.8 ? 2 : 3) * e.size));
+          cx.fillStyle = `rgb(${Math.round(cr * f)},${Math.round(cg * f)},${Math.round(cb * f)})`;
+          cx.fillRect(Math.round(px), Math.round(py), sz, sz);
+        }
+        if (sv.on && !still && !doc.hidden) sv.raf = win.requestAnimationFrame(frame);
+      }
+      function show() {
+        if (sv.on || !sv.effect) return;
+        sv.on = true; shownAt = Date.now(); from = null; acc = 0; t0 = 0; sv.drawn = false;
+        if (!sv.canvas) {
+          sv.canvas = doc.createElement('canvas');
+          sv.canvas.className = 'tp-screensaver';
+          sv.canvas.setAttribute('aria-hidden', 'true');
+        }
+        sv.canvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483600;background:#000;opacity:0;' +
+          'transition:opacity 1.2s;pointer-events:auto;cursor:none;image-rendering:pixelated;display:block;';
+        doc.body.appendChild(sv.canvas);
+        size();
+        win.cancelAnimationFrame(sv.raf);
+        sv.raf = win.requestAnimationFrame(frame);
+        void sv.canvas.offsetWidth;
+        sv.canvas.style.opacity = '1';
+        if (onChange) onChange(true);
+      }
+      function hide(now) {
+        sv.last = Date.now();
+        if (!sv.on && !now) return;
+        const was = sv.on;
+        sv.on = false;
+        if (was && onChange) onChange(false);
+        const cv = sv.canvas;
+        if (!cv) return;
+        cv.style.transition = 'opacity 0.25s';
+        cv.style.opacity = '0';
+        cv.style.pointerEvents = 'none';
+        const gone = () => { if (!sv.on) { win.cancelAnimationFrame(sv.raf); cv.remove(); } };
+        if (now) gone(); else win.setTimeout(gone, 300);
+      }
+      function visibility() {
+        if (doc.hidden) win.cancelAnimationFrame(sv.raf);
+        else { sv.last = Date.now(); if (sv.on) { t0 = 0; sv.raf = win.requestAnimationFrame(frame); } }
+      }
+      return {
+        set(effect) {
+          const was = !!sv.effect;
+          sv.effect = effect;
+          if (effect && !was) { sv.last = Date.now(); listen(true); doc.addEventListener('visibilitychange', visibility); sv.timer = win.setInterval(tick, 1000); }
+          if (!effect && was) { hide(true); listen(false); doc.removeEventListener('visibilitychange', visibility); win.clearInterval(sv.timer); }
+        },
+        setDelay(m) { setDelay(m); sv.last = Date.now(); },
+        poke() { sv.last = Date.now(); },
+        wake() { hide(); },
+        show, hide: () => hide(true), tick,
+        get on() { return sv.on; }, get delay() { return sv.delay; }, get canvas() { return sv.canvas; }, get stars() { return sv.stars; },
+      };
     }
 
     function stopRains(list, destroy) { for (const r of list) destroy ? r.destroy() : r.stop(); rains = []; }
@@ -574,18 +833,20 @@ ${sel.headings} { background-image: linear-gradient(100deg, ${stops});
 
     return {
       apply,
-      clear() { stopRains(rains, true); clearLook(); current = null; },
+      clear() { stopRains(rains, true); clearLook(); saver.set(null); current = null; },
       destroy() {
-        stopRains(rains, true); clearLook(); current = null;
+        stopRains(rains, true); clearLook(); saver.set(null); current = null;
         if (styleEl) styleEl.remove();
         win.removeEventListener('resize', onResize);
         doc.removeEventListener('visibilitychange', onVisibility);
       },
+      setIdleMinutes(m) { saver.setDelay(m); },
       get theme() { return current; },
+      get screensaver() { return saver; },  // for tests
       get rains() { return rains; },        // for tests
     };
   }
 
   return { FORMAT, check, newer, BUILTIN, customTheme, fromLegacy, findTheme, openingTheme, stepTheme,
-    switchesOf, activeEffects, remember, fromMemory, cssVars, luminance, createStage };
+    switchesOf, switchValue, activeEffects, choicesFor, setChoice, remember, fromMemory, cssVars, luminance, createStage };
 });

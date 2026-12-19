@@ -169,6 +169,55 @@
     background: radial-gradient(ellipse at center, transparent 70%, rgba(0,0,0,0.3) 100%);
   }
 
+  /* ── Pack chrome: a theme pack can give the window Windows 95 bevels
+     and a title bar (Desktop '95). The editor sends its effects with
+     THEME_CHANGED; packs.js puts tp-bevel / tp-titlebar-* on body and
+     the colors in --bevel-*, --titlebar-*. Square corners throughout. ── */
+  body.tp-bevel { background: var(--surface); }
+  body.tp-bevel #app { inset: 0; padding: 3px; gap: 3px; background: var(--surface);
+    box-shadow: inset -1px -1px var(--bevel-dark), inset 1px 1px var(--bevel-light),
+                inset -2px -2px var(--bevel-shadow), inset 2px 2px var(--surface); }
+  body.tp-bevel button, body.tp-bevel input, body.tp-bevel select,
+  body.tp-bevel .custom-dropdown-menu, body.tp-bevel #mood-popover, body.tp-bevel #tag-popover { border-radius: 0; }
+  body.tp-bevel #topbar { border-bottom: none; background: var(--surface); }
+  body.tp-bevel #topbar button, body.tp-bevel #drawer-header button, body.tp-bevel #drawer-footer button,
+  body.tp-bevel #drawer-search-row button, body.tp-bevel #btn-tags-filter-back {
+    background: var(--surface); border: 1px solid; border-color: var(--bevel-light) var(--bevel-dark) var(--bevel-dark) var(--bevel-light);
+    box-shadow: inset -1px -1px var(--bevel-shadow);
+  }
+  body.tp-bevel #topbar button:active, body.tp-bevel #drawer-header button.active,
+  body.tp-bevel #drawer-footer button:active, body.tp-bevel #drawer-search-row button:active {
+    background: var(--surface); color: var(--text);
+    border-color: var(--bevel-dark) var(--bevel-light) var(--bevel-light) var(--bevel-dark);
+    box-shadow: inset 1px 1px var(--bevel-shadow);
+  }
+  body.tp-bevel .custom-dropdown-menu, body.tp-bevel #mood-popover, body.tp-bevel #tag-popover {
+    border: 1px solid; border-color: var(--bevel-light) var(--bevel-dark) var(--bevel-dark) var(--bevel-light);
+    box-shadow: inset -1px -1px var(--bevel-shadow); }
+  body.tp-bevel #editor-frame-wrap { background: var(--surface); }
+  body.tp-bevel #drawer-handle, body.tp-bevel #tags-drawer-handle { border: none; }
+  body.tp-bevel.drawer-open #drawer, body.tp-bevel.tags-drawer-open #tags-drawer {
+    border: 1px solid; border-color: var(--bevel-shadow) var(--bevel-light) var(--bevel-light) var(--bevel-shadow);
+    box-shadow: inset 1px 1px var(--bevel-dark), inset -1px -1px var(--surface); }
+  body.tp-bevel #drawer-header, body.tp-bevel #drawer-search-row, body.tp-bevel #drawer-footer,
+  body.tp-bevel #tags-drawer-header { border-color: var(--bevel-shadow); }
+  body.tp-bevel input[type="text"], body.tp-bevel input[type="search"], body.tp-bevel input[type="password"] {
+    border: 1px solid; border-color: var(--bevel-shadow) var(--bevel-light) var(--bevel-light) var(--bevel-shadow); }
+
+  /* Title bar: the top bar becomes the window's title bar. */
+  body.tp-titlebar-windows #topbar { background: linear-gradient(90deg, var(--titlebar), var(--titlebar-fade)); }
+  body.tp-titlebar-windows #topbar-title, body.tp-titlebar-windows #sync-status { color: var(--titlebar-text); font-weight: 700; }
+  body.tp-titlebar-windows #topbar button {
+    background: #c0c0c0; color: #000; border: 1px solid; border-color: #fff #000 #000 #fff;
+    box-shadow: inset -1px -1px #808080; border-radius: 0; }
+  body.tp-titlebar-windows #topbar button:active { border-color: #000 #fff #fff #000; box-shadow: inset 1px 1px #808080; }
+  body.tp-titlebar-mac #topbar {
+    background: var(--surface) repeating-linear-gradient(180deg, transparent 0 1px, var(--titlebar-stripes) 1px 2px) 0 5px / 100% calc(100% - 10px) no-repeat; }
+  body.tp-titlebar-mac #topbar-title {
+    position: absolute; left: 50%; transform: translateX(-50%); margin: 0;
+    background: var(--surface); padding: 0 8px; font-weight: 700; }
+  body.tp-titlebar-mac #topbar button { background: var(--surface); border: 1px solid var(--text); border-radius: 3px; box-shadow: none; }
+
   /* ── Focus mode ──────────────────────────────────────────────────── */
   body.ginkgo-focus #topbar { display: none; }
   #focus-exit {
@@ -721,7 +770,7 @@
   <div id="about-box">
     <img id="about-logo" src="plant.png" alt="Ginkgo logo">
     <div id="about-title">Ginkgo</div>
-    <div id="about-version">version 2.0.0</div>
+    <div id="about-version">version 2.1.0</div>
     <div id="about-desc">A local-first journal, with optional Dropbox sync.</div>
     <a id="about-coffee-link" href="https://buymeacoffee.com/dandanmian" target="_blank" rel="noopener noreferrer">buy me a coffee</a>
     <button id="btn-about-close">Close</button>
@@ -796,6 +845,7 @@
   </div>
 </div>
 
+<script src="packs.js"></script>
 <script>
 'use strict';
 
@@ -1035,6 +1085,25 @@ let pendingLoad = null;
 let currentEntryId = null;
 let currentEditorMode = null;
 
+/* ── Pack window effects: bevels, title bar and the screensaver, drawn
+   around the whole app. The editor works out which are on (the person's
+   switches) and sends them with THEME_CHANGED. ── */
+const frameStage = window.TreePacks ? TreePacks.createStage({
+  themeAttr: false,
+  parts: ['chrome', 'css', 'screensaver'],
+  selectors: { text: '#ginkgo-no-selection', scrollers: '#drawer *, #tags-drawer *' },
+  idleMinutes: 5,
+  onScreensaver: on => { if (editorFrame.contentWindow) editorFrame.contentWindow.postMessage({ type: 'SAVER', on }, location.origin); },
+}) : null;
+function applyFrameEffects(settings) {
+  if (!frameStage || !settings) return;
+  const effects = Array.isArray(settings.frameEffects) ? settings.frameEffects : [];
+  if (settings.screensaverMinutes) frameStage.setIdleMinutes(settings.screensaverMinutes);
+  // Nothing to draw: leave the frame alone unless an earlier theme drew on it.
+  if (!effects.length) { if (frameStage.theme) frameStage.clear(); return; }
+  frameStage.apply({ id: 'frame', name: 'frame', colors: settings.colors || {}, effects });
+}
+
 function openInEditor(content, mode, heroPosition) {
   currentEditorMode = mode;
   const msg = { type: 'LOAD_CONTENT', content, mode, heroPosition: heroPosition || 'center' };
@@ -1056,11 +1125,16 @@ window.addEventListener('message', (e) => {
     saveCurrentEntry(msg.content);
   } else if (msg.type === 'THEME_CHANGED') {
     applyTheme(msg.settings);
+    applyFrameEffects(msg.settings);
     const newCalendarType = (msg.settings && msg.settings.calendarType) || 'minimal';
     if (newCalendarType !== calendarType) {
       calendarType = newCalendarType;
       renderCalendar();
     }
+  } else if (msg.type === 'SAVER_POKE') {
+    if (frameStage) frameStage.screensaver.poke();
+  } else if (msg.type === 'SAVER_WAKE') {
+    if (frameStage) frameStage.screensaver.wake();
   } else if (msg.type === 'FOCUS_MODE_CHANGED') {
     setGinkgoFocus(!!msg.active);
   } else if (msg.type === 'MODE_CHANGED') {

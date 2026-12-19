@@ -589,6 +589,32 @@
   ::-webkit-scrollbar { display: none; }
   * { scrollbar-width: none; -ms-overflow-style: none; }
 
+  /* ── Pack chrome: bevels (packs.js sets the classes and colors) ──
+     Ginkgo's own window draws the raised frame and the title bar; in here
+     the writing panes sit sunken in the bar color, over sunken status fields. */
+  body.tp-bevel { background: var(--surface); }
+  body.tp-bevel #main { background: var(--surface); gap: 3px; }
+  body.tp-bevel #editor-scroll, body.tp-bevel #preview {
+    border: 1px solid; border-color: var(--bevel-shadow) var(--bevel-light) var(--bevel-light) var(--bevel-shadow);
+    box-shadow: inset 1px 1px var(--bevel-dark), inset -1px -1px var(--surface);
+  }
+  body.tp-bevel #split-divider { width: 0; background: none; }
+  body.tp-bevel #statusbar { border-top: 0; margin-top: 3px; padding: 0; }
+  body.tp-bevel #statusbar .stat-left, body.tp-bevel #statusbar .stat-right { gap: 3px; }
+  body.tp-bevel #statusbar .stat-left > span:not(:empty), body.tp-bevel #statusbar .stat-right > span:not(:empty) {
+    padding: 1px 8px; box-shadow: inset 1px 1px var(--bevel-shadow), inset -1px -1px var(--bevel-light);
+  }
+  body.tp-bevel #statusbar .stat-left > span[style*="none"], body.tp-bevel #statusbar .stat-right > span[style*="none"] { box-shadow: none; }
+  body.tp-bevel #quick-settings {
+    border: 0; border-radius: 0;
+    box-shadow: inset -1px -1px var(--bevel-dark), inset 1px 1px var(--bevel-light), inset -2px -2px var(--bevel-shadow), 2px 2px 0 rgba(0,0,0,0.25);
+  }
+
+  /* Choice switches and the screensaver's wait, under the theme list */
+  #theme-switches select.switch-choice { margin-left: 6px; }
+  #theme-switches select.switch-choice:disabled { opacity: 0.4; }
+  #theme-switches .newer-note { margin-top: 8px; color: var(--muted); font-size: 10px; line-height: 1.5; max-width: 220px; }
+
   /* ── Themes ── */
   body[data-theme="dark"]     { --bg:#1a1a1a; --surface:#252525; --text:#d8d8d8; --accent:#444444; --muted:#555555; --border:#2a2a2a; }
   body[data-theme="moss"]     { --bg:#1e2420; --surface:#242d28; --text:#d4ddd0; --accent:#82b890; --muted:#607860; --border:#2e3d30; }
@@ -2028,7 +2054,7 @@
     <p class="about-sub">A Markdown Editor</p>
     <p class="about-credit">Vibe coded by Dan</p>
     <p class="about-copy">© 2026</p>
-    <p class="about-version"><span style="font-size:13px;">v2.0.0</span><span style="font-size:11px; opacity:0.35; margin: 0 5px;">·</span><a href="#" style="font-size:11px; color:var(--accent); opacity:0.5; text-decoration:none;" onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='0.5'" onclick="document.getElementById('about-overlay').style.display='none'; openReadmeTab(); return false;">readme</a></p>
+    <p class="about-version"><span style="font-size:13px;">v2.1.0</span><span style="font-size:11px; opacity:0.35; margin: 0 5px;">·</span><a href="#" style="font-size:11px; color:var(--accent); opacity:0.5; text-decoration:none;" onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='0.5'" onclick="document.getElementById('about-overlay').style.display='none'; openReadmeTab(); return false;">readme</a></p>
     <p style="margin-top:4px; font-size:11px;"><a href="https://buymeacoffee.com/dandanmian" target="_blank" style="color:var(--accent); opacity:0.7; text-decoration:none;" onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.7'">☕ buy me a coffee</a></p>
   </div>
 </div>
@@ -2101,7 +2127,7 @@ const JW_KEY       = 'tree-just-write';
 const GOAL_KEY     = 'tree-goal-target';
 const JW_WORDS     = 500;
 const JW_MINUTES   = 30;
-const VERSION      = '2.0.0';
+const VERSION      = '2.1.0';
 
 // ── Ginkgo embed mode ───────────────────────────────────────────────
 // This file is a maintained fork of tree/index.html, used only as the
@@ -4418,19 +4444,51 @@ function syncThemeUI() {
   box.textContent = '';
   if (theme) {
     const choices = themeChoices(pack, theme);
+    const option = (sel, value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.append(o); };
     for (const sw of TreePacks.switchesOf(theme)) {
       const row = document.createElement('div');
       row.className = 'settings-row';
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.id = 'switch-' + sw.label.replace(/[^a-z0-9]+/gi, '-');
-      chk.checked = typeof choices[sw.label] === 'boolean' ? choices[sw.label] : sw.on;
-      chk.addEventListener('change', () => setSwitch(sw.label, chk.checked));
+      const id = 'switch-' + sw.label.replace(/[^a-z0-9]+/gi, '-');
       const lab = document.createElement('label');
-      lab.htmlFor = chk.id;
+      lab.htmlFor = id;
       lab.textContent = sw.label;
-      row.append(chk, lab);
+      const value = TreePacks.switchValue(sw, choices);
+      if (sw.choices) {
+        // A choice switch: off, or one of its choices.
+        const sel = document.createElement('select');
+        sel.id = id; sel.className = 'switch-choice';
+        option(sel, 'off', 'off');
+        for (const c of sw.choices) option(sel, c, c);
+        sel.value = value;
+        sel.addEventListener('change', () => setSwitch(sw.label, sel.value));
+        row.append(lab, sel);
+      } else {
+        const chk = document.createElement('input');
+        chk.type = 'checkbox'; chk.id = id;
+        chk.checked = value;
+        chk.addEventListener('change', () => setSwitch(sw.label, chk.checked));
+        row.append(chk, lab);
+      }
+      if (theme.effects.some(e => e.type === 'screensaver' && e.switch === sw.label)) {
+        // How long before the screensaver starts: an app setting, beside its switch.
+        const after = document.createElement('select');
+        after.className = 'switch-choice'; after.title = 'Screensaver starts after this long without typing';
+        after.setAttribute('aria-label', 'screensaver after');
+        for (const m of SAVER_MINUTES) option(after, m, 'after ' + m + ' min');
+        after.value = screensaverMinutes();
+        after.disabled = !value;
+        after.addEventListener('change', () => setScreensaverMinutes(+after.value));
+        row.append(after);
+      }
       box.append(row);
+    }
+    // Once per pack version: some of its effects need a newer Tree.
+    if (pack.newerEffects && packs.noted[pack.id] !== pack.version) {
+      const note = document.createElement('p');
+      note.className = 'newer-note';
+      note.textContent = NEWER_NOTE;
+      box.append(note);
+      packs.notePending = pack.id;
     }
   }
   // Custom colors panels
@@ -4469,6 +4527,15 @@ document.getElementById('btn-quick-settings-close').addEventListener('click', ()
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') document.getElementById('quick-settings').classList.remove('open');
 });
+// The "newer version" note counts as shown once the quick panel it was in closes.
+new MutationObserver(() => {
+  if (!packs.notePending || document.getElementById('quick-settings').classList.contains('open')) return;
+  const p = packs.installed[packs.notePending];
+  if (p) { packs.noted[p.id] = p.version; savePackStore(); }
+  packs.notePending = null;
+  const note = document.querySelector('#theme-switches .newer-note');
+  if (note) note.remove();
+}).observe(document.getElementById('quick-settings'), { attributes: true, attributeFilter: ['class'] });
 
 document.getElementById('theme-list').addEventListener('click', e => {
   const item = e.target.closest('.settings-theme-item');
@@ -4495,6 +4562,9 @@ document.getElementById('theme-select').addEventListener('change', function() {
 const PACKS_KEY      = 'tree-packs';
 const PACK_STATE_KEY = 'tree-pack-state';
 const SHELF_URL      = 'https://uncle-jasper.github.io/tree-packs/';
+const SAVER_KEY      = 'tree-screensaver-minutes';
+const SAVER_MINUTES  = [1, 2, 5, 10, 15];
+const NEWER_NOTE     = 'This pack has effects from a newer version. Update to see them.';
 // Rain was built into Tree before packs. Anyone who had it gets this copy
 // of the Rain pack on first launch, so it looks the same even offline; the
 // shelf offers updates after that.
@@ -4509,10 +4579,42 @@ const packStage = TreePacks.createStage({
     cursor: '.cm-cursor',
     headings: '#preview h1, #preview h2, #preview h3, #preview h4, #preview h5, #preview h6, ' +
               '.cm-tree-h1, .cm-tree-h2, .cm-tree-h3, .cm-tree-h4, .cm-tree-h5, .cm-tree-h6',
+    scrollers: '#editor-scroll, #preview, #sidebar-inner',
   },
+  // Ginkgo's own window runs the screensaver over the whole app (index.html).
+  parts: ['colors', 'css', 'layers', 'chrome'],
+});
+// The screensaver's wait, an app setting shared with Tree (same site).
+function screensaverMinutes() {
+  const m = +localStorage.getItem(SAVER_KEY);
+  return SAVER_MINUTES.includes(m) ? m : 5;
+}
+function setScreensaverMinutes(m) {
+  try { localStorage.setItem(SAVER_KEY, String(m)); } catch(e) {}
+  emitThemeChanged();
+}
+// While Ginkgo's screensaver is up, the key that ends it isn't typed here.
+// Anything done in the editor counts as activity for it.
+let saverUp = false, lastPoke = 0;
+for (const t of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart']) {
+  window.addEventListener(t, e => {
+    if (!(EMBED_MODE && window.parent && window.parent !== window)) return;
+    if (saverUp && (t === 'keydown' || t === 'pointerdown' || t === 'touchstart')) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      saverUp = false;
+      window.parent.postMessage({ type: 'SAVER_WAKE' }, location.origin);
+      return;
+    }
+    if (Date.now() - lastPoke > 1000) { lastPoke = Date.now(); window.parent.postMessage({ type: 'SAVER_POKE' }, location.origin); }
+  }, { capture: true, passive: false });
+}
+window.addEventListener('message', e => {
+  if (e.origin === location.origin && e.data && e.data.type === 'SAVER') saverUp = !!e.data.on;
 });
 const packs = {
   installed: {},                                 // id → pack from the shelf or a file
+  raw: {},                                       // id → the pack file as given, so a later Ginkgo can read effects this one skips
+  noted: {},                                     // id → version whose "newer version" note was shown
   seen: {},                                      // id → shelf version already shown as new
   shelf: null, shelfState: 'unchecked',          // the shelf's index.json, once fetched
   shelfProblems: {},                             // shelf id → one-line reason it can't install
@@ -4527,19 +4629,22 @@ function loadPackStore() {
     const st = JSON.parse(localStorage.getItem(PACKS_KEY) || '{}');
     for (const raw of Object.values(st.installed || {})) {
       const r = TreePacks.check(raw);
-      if (r.ok) packs.installed[r.pack.id] = r.pack;
+      if (r.ok) { packs.installed[r.pack.id] = r.pack; packs.raw[r.pack.id] = raw; }
     }
     packs.seen = st.seen || {};
+    packs.noted = st.noted || {};
   } catch(e) {}
 }
 function savePackStore() {
-  try { localStorage.setItem(PACKS_KEY, JSON.stringify({ installed: packs.installed, seen: packs.seen })); } catch(e) {}
+  const installed = {};
+  for (const id in packs.installed) installed[id] = packs.raw[id] || packs.installed[id];
+  try { localStorage.setItem(PACKS_KEY, JSON.stringify({ installed, seen: packs.seen, noted: packs.noted })); } catch(e) {}
 }
 function allPacks() {
   return TreePacks.BUILTIN.concat(Object.values(packs.installed).sort((a, b) => a.name.localeCompare(b.name)));
 }
 function findPack(id) { return allPacks().find(p => p.id === id) || null; }
-function themeChoices(pack, theme) { return packs.switches[pack.id + '/' + theme.id] || {}; }
+function themeChoices(pack, theme) { return TreePacks.choicesFor(packs.switches, pack.id, theme); }
 
 function selectPackTheme(packId, themeId) {
   if (justWriteActive) return;
@@ -4578,12 +4683,12 @@ function applyPackTheme(pack, theme) {
   }
 }
 
-function setSwitch(label, on) {
+// `value`: true or false, or a choice switch's choice ('off' for none).
+function setSwitch(label, value) {
   if (justWriteActive) return;
   const pack = findPack(packs.current.pack), theme = pack && TreePacks.findTheme(pack, packs.current.theme);
   if (!theme) return;
-  const key = pack.id + '/' + theme.id;
-  packs.switches[key] = Object.assign({}, packs.switches[key], { [label]: on });
+  TreePacks.setChoice(packs.switches, pack.id, theme, label, value);
   applyPackTheme(pack, theme);
   saveSettings();
 }
@@ -4658,6 +4763,7 @@ function installPack(raw) {
   if (!r.ok) return r;
   if (TreePacks.BUILTIN.some(p => p.id === r.pack.id)) return { ok: false, error: 'That pack is built into Tree already.' };
   packs.installed[r.pack.id] = r.pack;
+  try { packs.raw[r.pack.id] = typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw)); } catch(e) { delete packs.raw[r.pack.id]; }
   savePackStore();
   return r;
 }
@@ -4665,6 +4771,8 @@ function uninstallPack(id) {
   const name = packs.installed[id] ? packs.installed[id].name.toLowerCase() : id;
   // Remove the pack and everything remembered about it.
   delete packs.installed[id];
+  delete packs.raw[id];
+  delete packs.noted[id];
   delete packs.last[id];
   for (const key of Object.keys(packs.switches)) if (key.startsWith(id + '/')) delete packs.switches[key];
   savePackStore();
@@ -4683,7 +4791,7 @@ function refreshCurrent(id) {
 }
 
 function exportPack(id) {
-  const p = packs.installed[id];
+  const p = packs.raw[id] || packs.installed[id];
   if (!p) return;
   const blob = new Blob([JSON.stringify(p, null, 2) + '\n'], { type: 'application/json' });
   const url  = URL.createObjectURL(blob);
@@ -5552,6 +5660,14 @@ function emitThemeChanged() {
     const cs = getComputedStyle(document.body);
     settings.colors = {};
     for (const k of ['bg', 'surface', 'text', 'accent', 'muted', 'border']) settings.colors[k] = cs.getPropertyValue('--' + k).trim();
+    // The window's own effects (bevels, title bar, screensaver), already
+    // filtered by the switches, for Ginkgo's frame to draw.
+    const pack = findPack(packs.current.pack), theme = pack && TreePacks.findTheme(pack, packs.current.theme);
+    settings.frameEffects = theme && !theme.native
+      ? TreePacks.activeEffects(theme, themeChoices(pack, theme)).filter(e => ['bevel', 'scrollbars', 'titlebar', 'screensaver'].includes(e.type))
+          .map(e => Object.assign({}, e, { switch: undefined, choice: undefined }))
+      : [];
+    settings.screensaverMinutes = screensaverMinutes();
     window.parent.postMessage({ type: 'THEME_CHANGED', settings }, location.origin);
   } catch(e) {}
 }
@@ -5976,7 +6092,7 @@ document.addEventListener('keydown', e => {
 
 // ── README tab ────────────────────────────────────────────────────────
 const README_CONTENT = `TREE EDITOR
-Version 2.0.0
+Version 2.1.0
 
 A distraction-free markdown editor built on CodeMirror 6.
 
